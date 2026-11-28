@@ -146,6 +146,28 @@ class TestAnalyze:
         assert changes["words_added"] == 1
         assert changes["words_removed"] == 1
 
+    def test_single_edit_on_a_page_of_repeated_words(self, pdf):
+        row = ["pass"] * 15
+        original = [" ".join(row)] * 15
+        edited_row = row.copy()
+        edited_row[7] = "fail"
+        edited = original.copy()
+        edited[7] = " ".join(edited_row)
+        a = pdf("original", ["\n".join(original)])
+        b = pdf("edited", ["\n".join(edited)])
+
+        comparator = PDFComparator(a, b)
+        changes = comparator.analyze()["changes"]
+        assert changes["words_removed"] == changes["words_added"] == 1
+
+        with fitz.open(stream=comparator.compare_visuals(), filetype="pdf") as doc:
+            # Two label boxes and a highlight on each side of the changed word.
+            page = doc[0]
+            boxes = [drawing["rect"] for drawing in page.get_drawings()]
+            assert len(boxes) == 4
+            word = page.search_for("fail")[0]
+            assert any((word.tl + word.br) / 2 in box for box in boxes)
+
     def test_flags_a_missing_text_layer(self, pdf):
         a = pdf("scan_a", ["", ""])
         b = pdf("scan_b", ["", ""])

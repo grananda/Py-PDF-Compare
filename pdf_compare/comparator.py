@@ -171,28 +171,31 @@ class PDFComparator:
         return [word[4] for word in page.get_text("words")]
 
     @staticmethod
-    def _word_opcodes(texts_a, texts_b):
-        """The word-level diff.
-
-        The only implementation, so the PDF report and the JSON report cannot
-        disagree about what changed on a page.
-        """
-        return difflib.SequenceMatcher(None, texts_a, texts_b).get_opcodes()
-
-    @staticmethod
-    def _changed_words(word_opcodes):
+    def _changed_words(texts_a, texts_b):
         """Yield ('removed', index) or ('added', index) per changed word.
 
         Keeps the knowledge that a replacement counts on both sides in one
         place, instead of in every consumer of the diff.
         """
-        for tag, ii1, ii2, jj1, jj2 in word_opcodes:
+        # Match the common ends first. SequenceMatcher can otherwise mark an
+        # identical tail as changed when its words are too frequent to anchor a match.
+        start = 0
+        end_a, end_b = len(texts_a), len(texts_b)
+        common_length = min(end_a, end_b)
+        while start < common_length and texts_a[start] == texts_b[start]:
+            start += 1
+        while end_a > start and end_b > start and texts_a[end_a - 1] == texts_b[end_b - 1]:
+            end_a -= 1
+            end_b -= 1
+
+        matcher = difflib.SequenceMatcher(None, texts_a[start:end_a], texts_b[start:end_b])
+        for tag, ii1, ii2, jj1, jj2 in matcher.get_opcodes():
             if tag in ('replace', 'delete'):
                 for index in range(ii1, ii2):
-                    yield 'removed', index
+                    yield 'removed', start + index
             if tag in ('replace', 'insert'):
                 for index in range(jj1, jj2):
-                    yield 'added', index
+                    yield 'added', start + index
 
     def _page_alignment(self):
         """Align both documents, flagging a missing text layer on the way."""
@@ -257,10 +260,10 @@ class PDFComparator:
         if build_pdf:
             return self._add_comparison_page(output_doc, doc_a, doc_b, idx_a, idx_b)
 
-        word_opcodes = self._word_opcodes(
+        changed_words = self._changed_words(
             self._word_texts(doc_a[idx_a]), self._word_texts(doc_b[idx_b])
         )
-        return Counter(side for side, _ in self._changed_words(word_opcodes))
+        return Counter(side for side, _ in changed_words)
 
     def _summarise(self, page_count_a, page_count_b,
                    pages_added, pages_removed, pages_modified, words_added, words_removed):
@@ -385,7 +388,7 @@ class PDFComparator:
         words_b = self.extract_words_with_bbox(page_b)
 
         # The same word-level diff the JSON report counts
-        word_opcodes = self._word_opcodes(
+        changed_words = self._changed_words(
             [word['text'] for word in words_a], [word['text'] for word in words_b]
         )
 
@@ -395,7 +398,7 @@ class PDFComparator:
         }
 
         highlighted = Counter()
-        for side, index in self._changed_words(word_opcodes):
+        for side, index in changed_words:
             highlighted[side] += 1
             words, x_offset, colour, fill = panels[side]
             bbox = words[index]['bbox']
